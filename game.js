@@ -5,6 +5,152 @@ const W=420,H=560,MAX_WAVE=5,settings={easy:{lives:5,speed:20,enemyShot:1.1,bull
 let mode='title',cfg=settings.easy,level=1,score=0,lives=5,best=0,shipX=W/2,invincible=0,shotTimer=0,enemyTimer=1,transition=0,direction=1,elapsed=0,last=0,drag=null;
 let enemies=[],shots=[],enemyShots=[],particles=[],keys=new Set(),held={left:new Set(),right:new Set(),fire:new Set()};
 let difficulty='easy',helpResume=false;
+// Original chiptune and effects, synthesized locally with the Web Audio API.
+// AudioContext is created/resumed only inside a user interaction.
+function createGameAudio(){
+ const button=$('sound');
+ const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+ const key='minovader-audio-v1';
+ let enabled=true;
+ try{enabled=localStorage.getItem(key)!=='off';}catch{}
+ let ac=null,master=null,musicBus=null,fxBus=null,noise=null;
+ let wantsMusic=false,nextBeat=0,beatIndex=0,unlockPending=null,revision=0;
+ const musicVoices=new Set(),effectVoices=new Set();
+ // Original 8-bar loop, two square/triangle voices with soft noise percussion.
+ // Each entry is one eighth note. Zero means a rest.
+ const melody=[
+  69,0,72,76,74,72,69,67,  65,0,69,72,74,72,69,0,
+  67,71,74,0,76,74,71,67,  64,0,67,71,72,71,67,0,
+  72,76,79,76,74,0,72,69,  74,77,81,77,76,74,72,0,
+  71,0,74,77,76,74,71,67,  69,72,76,0,74,71,67,0
+ ];
+ const bassRoots=[57,53,55,52,57,53,55,52];
+ const chordIntervals=[[0,3,7],[0,4,7],[0,4,7],[0,3,7],[0,3,7],[0,4,7],[0,4,7],[0,4,7]];
+ const beat=60/124/2;
+ const hz=n=>440*Math.pow(2,(n-69)/12);
+ function renderButton(){
+  if(!button)return;
+  button.textContent=enabled?'音 ON':'音 OFF';
+  button.setAttribute('aria-pressed',String(enabled));
+  button.setAttribute('title',enabled?'効果音とBGMをオフにする':'効果音とBGMをオンにする');
+  if(!AudioContextClass){button.disabled=true;button.textContent='音 非対応';button.setAttribute('aria-pressed','false');}
+ }
+ function createContext(){
+  ac=new AudioContextClass();
+  master=ac.createGain();master.gain.value=.55;master.connect(ac.destination);
+  musicBus=ac.createGain();musicBus.gain.value=.22;musicBus.connect(master);
+  fxBus=ac.createGain();fxBus.gain.value=.42;fxBus.connect(master);
+  const length=Math.max(1,Math.floor(ac.sampleRate*.25));
+  noise=ac.createBuffer(1,length,ac.sampleRate);
+  const data=noise.getChannelData(0);
+  for(let i=0;i<length;i++)data[i]=Math.random()*2-1;
+  // A temporary interruption (e.g. phone call) must not leave queued notes.
+  ac.addEventListener('statechange',()=>{
+   if(ac.state!=='running'){stopVoices(musicVoices);stopVoices(effectVoices);nextBeat=0;}
+  });
+ }
+ function unlock(){
+  if(!enabled||!AudioContextClass)return Promise.resolve(false);
+  try{
+   if(!ac)createContext();
+   if(ac.state==='running')return Promise.resolve(true);
+   const current=ac;
+   // Calling resume during the click/tap itself is essential on iOS.
+   const pending=Promise.resolve(current.resume()).then(()=>current.state==='running').catch(()=>false).finally(()=>{if(unlockPending===pending)unlockPending=null;});
+   unlockPending=pending;return pending;
+  }catch{return Promise.resolve(false);}
+ }
+ function ready(){return enabled&&ac&&ac.state==='running';}
+ function keepVoice(source,gain,set,end){
+  set.add(source);
+  source.onended=()=>{set.delete(source);try{source.disconnect();gain.disconnect();}catch{}};
+  source.stop(end);
+ }
+ function tone(set,bus,at,duration,frequency,volume,type='square',endFrequency=null){
+  if(!ready()||duration<=0)return;
+  const osc=ac.createOscillator(),g=ac.createGain(),end=at+duration;
+  osc.type=type;osc.frequency.setValueAtTime(frequency,at);
+  if(endFrequency)osc.frequency.exponentialRampToValueAtTime(endFrequency,end);
+  g.gain.setValueAtTime(.0001,at);g.gain.linearRampToValueAtTime(volume,at+Math.min(.008,duration/4));
+  g.gain.exponentialRampToValueAtTime(.0001,end);
+  osc.connect(g);g.connect(bus);osc.start(at);keepVoice(osc,g,set,end+.006);
+ }
+ function noiseHit(set,bus,at,duration,volume,cutoff=1700){
+  if(!ready())return;
+  const src=ac.createBufferSource(),g=ac.createGain(),filter=ac.createBiquadFilter();
+  src.buffer=noise;filter.type='lowpass';filter.frequency.value=cutoff;
+  g.gain.setValueAtTime(volume,at);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
+  src.connect(filter);filter.connect(g);g.connect(bus);src.start(at);
+  keepVoice(src,g,set,at+duration);
+  const done=src.onended;src.onended=()=>{done();try{filter.disconnect();}catch{}};
+ }
+ function stopVoices(set){
+  for(const s of set){try{s.stop();}catch{}}
+  set.clear();
+ }
+ function stopMusic(){stopVoices(musicVoices);nextBeat=0;}
+ function silence(){revision++;stopMusic();stopVoices(effectVoices);}
+ function setPlaying(playing,reset=false){
+  wantsMusic=playing;
+  if(!playing)silence();
+  if(reset){silence();beatIndex=0;}
+ }
+ function tick(){
+  if(!wantsMusic||!ready()||document.hidden){if(nextBeat)stopMusic();return;}
+  const now=ac.currentTime;
+  if(!nextBeat||nextBeat<now-.05)nextBeat=now+.04;
+  while(nextBeat<now+.12){
+   const i=beatIndex%melody.length,bar=Math.floor(i/8),step=i%8,m=melody[i];
+   if(m)tone(musicVoices,musicBus,nextBeat,beat*.73,hz(m),.085);
+   const bass=bassRoots[bar]+(step===4?7:step===6?12:0)-12;
+   if(step%2===0)tone(musicVoices,musicBus,nextBeat,beat*1.48,hz(bass),.17,'triangle');
+   if(step%2===1){
+    const chord=bassRoots[bar]+chordIntervals[bar][(step>>1)%3]+12;
+    tone(musicVoices,musicBus,nextBeat,beat*.35,hz(chord),.038,'square');
+   }
+   if(step===0||step===4)tone(musicVoices,musicBus,nextBeat,.09,125,.09,'sine',46);
+   if(step===2||step===6)noiseHit(musicVoices,musicBus,nextBeat,.065,.055,2600);
+   beatIndex=(beatIndex+1)%melody.length;nextBeat+=beat;
+  }
+ }
+ function effect(name){
+  if(!ready()||document.hidden)return;
+  const t=ac.currentTime+.006;
+  const blip=(at,d,f,v,type='square',end=null)=>tone(effectVoices,fxBus,at,d,f,v,type,end);
+  const jingle=(notes,spacing,vol)=>notes.forEach((n,i)=>blip(t+i*spacing,spacing*.86,hz(n),vol));
+  switch(name){
+   case 'start': jingle([72,76,81,84],.105,.17); break;
+   case 'move': blip(t,.045,380,.045,'triangle',470); break;
+   case 'shot': blip(t,.075,1150,.12,'square',290); break;
+   case 'hit': blip(t,.10,480,.15,'triangle',170);noiseHit(effectVoices,fxBus,t,.075,.10,2100);break;
+   case 'damage': blip(t,.20,230,.19,'sawtooth',64);noiseHit(effectVoices,fxBus,t,.19,.13,1100);break;
+   case 'wave': jingle([72,74,77,81],.08,.16);break;
+   case 'win': jingle([72,76,79,84,81,84,88],.13,.17);break;
+   case 'lost': jingle([72,69,65,60,57],.18,.15);break;
+   case 'toggle': blip(t,.085,660,.12,'triangle',880);break;
+  }
+ }
+ // Do not queue rapid in-game effects during an interruption. A start/toggle
+ // cue may wait for the user-gesture unlock, but is cancelled by pause/mute.
+ function cue(name){
+  if(ready()){effect(name);return;}
+  if(!enabled||!unlockPending)return;
+  const expected=revision;
+  unlockPending.then(ok=>{if(ok&&revision===expected)effect(name);});
+ }
+ function toggle(){
+  if(!AudioContextClass)return;
+  enabled=!enabled;renderButton();
+  try{localStorage.setItem(key,enabled?'on':'off');}catch{}
+  if(!enabled){silence();return;}
+  unlock();cue('toggle');
+ }
+ renderButton();
+ if(button)button.onclick=toggle;
+ return {unlock,tick,effect,cue,setPlaying,silence};
+}
+
+const audio=createGameAudio();
 try{best=Number(localStorage.getItem('hoshizora-best-v1'))||0;}catch{}
 const stars=Array.from({length:65},(_,i)=>({x:(i*137.51)%W,y:(i*83.37)%H,r:i%4===0?1.5:.7,s:7+i%15}));
 function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);}
@@ -12,24 +158,24 @@ new ResizeObserver(resize).observe(canvas);
 function resetInput(){keys.clear();Object.values(held).forEach(s=>s.clear());drag=null;document.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));}
 function hud(){$('score').textContent=String(score).padStart(5,'0');$('best').textContent=String(Math.max(best,score)).padStart(5,'0');$('wave').textContent=String(level).padStart(2,'0')+' / 05';$('lives').textContent='♥'.repeat(Math.max(0,lives));$('lives').setAttribute('aria-label','残り'+lives+'機');}
 function save(){best=Math.max(best,score);try{localStorage.setItem('hoshizora-best-v1',String(best));}catch{}}
-function spawn(){enemies=[];shots=[];enemyShots=[];enemyTimer=1;const count=7+Math.floor((level-1)/2);for(let c=0;c<count;c++){const anchor=30+c*(W-60)/(count-1);enemies.push({x:anchor,y:72+(c*43+level*17)%100,anchor,phase:c*1.8,type:c%3,alive:true});}transition=1.4;$('toast').textContent='WAVE '+level;}
-function start(){difficulty=$('difficulty').value;cfg=settings[difficulty];score=0;lives=cfg.lives;level=1;shipX=W/2;invincible=1.5;shotTimer=0;particles=[];elapsed=0;mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';spawn();hud();}
+function spawn(){enemies=[];shots=[];enemyShots=[];enemyTimer=1;const count=7+Math.floor((level-1)/2);for(let c=0;c<count;c++){const anchor=30+c*(W-60)/(count-1);enemies.push({x:anchor,y:72+(c*43+level*17)%100,anchor,phase:c*1.8,type:c%3,alive:true});}transition=1.4;$('toast').textContent='WAVE '+level;if(level>1)audio.effect('wave');}
+function start(){difficulty=$('difficulty').value;cfg=settings[difficulty];score=0;lives=cfg.lives;level=1;shipX=W/2;invincible=1.5;shotTimer=0;particles=[];elapsed=0;mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';audio.setPlaying(true,true);spawn();hud();audio.cue('start');}
 function screen(title,message,button,home=false){$('title').textContent=title;$('message').textContent=message;$('start').textContent=button;$('options').hidden=home;$('home').hidden=!home;$('overlay').hidden=false;}
-function pause(){if(mode==='playing'){mode='paused';resetInput();screen('ひとやすみ','準備ができたら、つづけよう。','つづける',true);$('pause').textContent='つづける';}else if(mode==='paused'){mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';}}
-function finish(win){mode=win?'won':'lost';save();resetInput();$('toast').textContent='';screen(win?'大成功！ 全部クリア！':'またチャレンジしよう！','スコア '+score+' 点 ／ ベスト '+best+' 点','もういちど',true);$('pause').textContent='一時停止';hud();}
+function pause(){if(mode==='playing'){mode='paused';audio.setPlaying(false);resetInput();screen('ひとやすみ','準備ができたら、つづけよう。','つづける',true);$('pause').textContent='つづける';}else if(mode==='paused'){mode='playing';audio.setPlaying(true);resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';}}
+function finish(win){mode=win?'won':'lost';audio.setPlaying(false);audio.effect(win?'win':'lost');save();resetInput();$('toast').textContent='';screen(win?'大成功！ 全部クリア！':'またチャレンジしよう！','スコア '+score+' 点 ／ ベスト '+best+' 点','もういちど',true);$('pause').textContent='一時停止';hud();}
 function burst(x,y,color,count=14){for(let i=0;i<count;i++){let a=Math.random()*Math.PI*2,s=30+Math.random()*90;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,t:.55,color});}}
-function damage(){if(invincible>0)return;lives--;burst(shipX,H-43,'#ff91ab',20);invincible=2;enemyShots=[];hud();if(lives<=0)finish(false);}
+function damage(){if(invincible>0)return;lives--;audio.effect('damage');burst(shipX,H-43,'#ff91ab',20);invincible=2;enemyShots=[];hud();if(lives<=0)finish(false);}
 function update(dt){if(mode==='playing'||mode==='title')elapsed+=dt;for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.t-=dt;}particles=particles.filter(p=>p.t>0);if(mode!=='playing')return;
  invincible=Math.max(0,invincible-dt);shotTimer-=dt;
  let move=(held.right.size||keys.has('ArrowRight')||keys.has('KeyD')?1:0)-(held.left.size||keys.has('ArrowLeft')||keys.has('KeyA')?1:0);shipX=Math.max(20,Math.min(W-20,shipX+move*260*dt));
- if((held.fire.size||keys.has('Space'))&&shotTimer<=0){shots.push({x:shipX,y:H-62});shotTimer=cfg.cool;}
+ if((held.fire.size||keys.has('Space'))&&shotTimer<=0){shots.push({x:shipX,y:H-62});shotTimer=cfg.cool;audio.effect('shot');}
  if(transition>0){transition-=dt;if(transition<=0)$('toast').textContent='';return;}
  const alive=enemies.filter(e=>e.alive);if(!alive.length){if(level===MAX_WAVE){finish(true);return;}level++;spawn();hud();return;}
  const speed=(cfg.speed*.23+(level-1)*1.2)*(1+(1-alive.length/enemies.length)*.3);
  for(const e of alive){e.y+=speed*dt;e.x=e.anchor+Math.sin(elapsed*1.35+e.phase)*Math.min(11,e.y*.045);}
  if(alive.some(e=>e.y>=H-85)){finish(false);return;}
  enemyTimer-=dt;if(enemyTimer<=0){let bottom=alive.filter(e=>!alive.some(o=>Math.abs(o.x-e.x)<10&&o.y>e.y));const e=bottom[Math.floor(Math.random()*bottom.length)];enemyShots.push({x:e.x,y:e.y+16});enemyTimer=cfg.enemyShot/(1+(level-1)*.12);}
- for(const b of shots){b.y-=430*dt;for(const e of alive){if(e.alive&&Math.abs(b.x-e.x)<16&&Math.abs(b.y-e.y)<25){e.alive=false;b.y=-99;score+=(3-e.type)*10;burst(e.x,e.y,['#ceab73','#b6c985','#c48d62'][e.type]);hud();break;}}}
+ for(const b of shots){b.y-=430*dt;for(const e of alive){if(e.alive&&Math.abs(b.x-e.x)<16&&Math.abs(b.y-e.y)<25){e.alive=false;b.y=-99;score+=(3-e.type)*10;audio.effect('hit');burst(e.x,e.y,['#ceab73','#b6c985','#c48d62'][e.type]);hud();break;}}}
  shots=shots.filter(b=>b.y>-20);for(const b of enemyShots){b.y+=(cfg.bullet+(level-1)*10)*dt;if(Math.abs(b.x-shipX)<17&&Math.abs(b.y-(H-43))<17){b.y=H+99;damage();if(mode!=='playing')break;}}enemyShots=enemyShots.filter(b=>b.y<H+20);
 }
 function ship(){ctx.save();ctx.translate(shipX,H-43);if(invincible>0&&Math.floor(elapsed*12)%2===0)ctx.globalAlpha=.35;ctx.fillStyle='#80f4d1';ctx.beginPath();ctx.moveTo(0,-20);ctx.lineTo(19,14);ctx.lineTo(8,10);ctx.lineTo(0,14);ctx.lineTo(-8,10);ctx.lineTo(-19,14);ctx.closePath();ctx.fill();ctx.fillStyle='#f6ffff';ctx.fillRect(-4,-5,8,13);ctx.fillStyle='#ffbc75';ctx.fillRect(-4,15,8,6+Math.sin(elapsed*25)*3);ctx.restore();}
@@ -56,14 +202,14 @@ function draw(){const cw=canvas.width,ch=canvas.height;ctx.setTransform(1,0,0,1,
  for(const e of enemies){if(e.alive)bagworm(e);}
  ctx.shadowBlur=8;ctx.shadowColor='#b1ffef';ctx.fillStyle='#b1ffef';for(const b of shots)ctx.fillRect(b.x-2,b.y-8,4,14);ctx.shadowColor='#ffc083';ctx.fillStyle='#ffc083';for(const b of enemyShots){ctx.beginPath();ctx.ellipse(b.x,b.y,3,6,.3,0,Math.PI*2);ctx.fill();}ctx.shadowBlur=0;
  for(const p of particles){ctx.globalAlpha=Math.max(0,p.t/.55);ctx.fillStyle=p.color;ctx.fillRect(p.x-2,p.y-2,4,4);}ctx.globalAlpha=1;ship();}
-function frame(now){const dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);draw();requestAnimationFrame(frame);}
-for(const id of ['left','right','fire']){const b=$(id);b.addEventListener('pointerdown',e=>{e.preventDefault();if(mode!=='playing')return;b.setPointerCapture(e.pointerId);held[id].add(e.pointerId);b.classList.add('pressed');});for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,e=>{held[id].delete(e.pointerId);if(!held[id].size)b.classList.remove('pressed');});}
+function frame(now){const dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);draw();audio.tick();requestAnimationFrame(frame);}
+for(const id of ['left','right','fire']){const b=$(id);b.addEventListener('pointerdown',e=>{e.preventDefault();if(mode!=='playing')return;audio.unlock();if(id!=='fire'&&!held[id].size)audio.effect('move');b.setPointerCapture(e.pointerId);held[id].add(e.pointerId);b.classList.add('pressed');});for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,e=>{held[id].delete(e.pointerId);if(!held[id].size)b.classList.remove('pressed');});}
 function point(e){const r=canvas.getBoundingClientRect(),s=Math.min(r.width/W,r.height/H);return Math.max(20,Math.min(W-20,(e.clientX-r.left-(r.width-W*s)/2)/s));}
-canvas.addEventListener('pointerdown',e=>{if(mode!=='playing')return;e.preventDefault();drag=e.pointerId;canvas.setPointerCapture(e.pointerId);shipX=point(e);});canvas.addEventListener('pointermove',e=>{if(mode==='playing'&&e.pointerId===drag)shipX=point(e);});for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{if(e.pointerId===drag)drag=null;});
-document.addEventListener('keydown',e=>{if(e.target.matches('select,input,textarea')||$('instructions').open)return;if(['ArrowLeft','ArrowRight','Space','KeyA','KeyD'].includes(e.code)&&mode==='playing'){e.preventDefault();keys.add(e.code);}if(e.code==='KeyP'&&!e.repeat)pause();});document.addEventListener('keyup',e=>keys.delete(e.code));
-window.addEventListener('blur',()=>{if(mode==='playing')pause();resetInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')pause();});window.addEventListener('pagehide',()=>{save();resetInput();});
-$('start').onclick=()=>mode==='paused'?pause():start();$('pause').onclick=pause;$('home').onclick=()=>{save();mode='title';resetInput();enemies=[];shots=[];enemyShots=[];$('toast').textContent='';$('pause').textContent='一時停止';screen('みのむし、ぶらりん！','全5ウェーブにチャレンジしよう。','あそぶ');};
-$('help').onclick=()=>{helpResume=mode==='playing';if(helpResume)pause();$('instructions').showModal();};$('closeHelp').onclick=()=>$('instructions').close();$('instructions').addEventListener('close',()=>{if(helpResume&&mode==='paused')pause();helpResume=false;});
+canvas.addEventListener('pointerdown',e=>{if(mode!=='playing')return;e.preventDefault();audio.unlock();drag=e.pointerId;audio.effect('move');canvas.setPointerCapture(e.pointerId);shipX=point(e);});canvas.addEventListener('pointermove',e=>{if(mode==='playing'&&e.pointerId===drag)shipX=point(e);});for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{if(e.pointerId===drag)drag=null;});
+document.addEventListener('keydown',e=>{if(e.target.matches('select,input,textarea')||$('instructions').open)return;if(['ArrowLeft','ArrowRight','Space','KeyA','KeyD'].includes(e.code)&&mode==='playing'){e.preventDefault();audio.unlock();if(!e.repeat&&e.code!=='Space')audio.effect('move');keys.add(e.code);}if(e.code==='KeyP'&&!e.repeat){audio.unlock();pause();}});document.addEventListener('keyup',e=>keys.delete(e.code));
+window.addEventListener('blur',()=>{if(mode==='playing')pause();else audio.silence();resetInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(mode==='playing')pause();else audio.silence();}});window.addEventListener('pagehide',()=>{if(mode==='playing')pause();else audio.silence();save();resetInput();});
+$('start').onclick=()=>{audio.unlock();mode==='paused'?pause():start();};$('pause').onclick=()=>{audio.unlock();pause();};$('home').onclick=()=>{save();mode='title';audio.setPlaying(false,true);resetInput();enemies=[];shots=[];enemyShots=[];$('toast').textContent='';$('pause').textContent='一時停止';screen('みのむし、ぶらりん！','全5ウェーブにチャレンジしよう。','あそぶ');};
+$('help').onclick=()=>{helpResume=mode==='playing';if(helpResume)pause();$('instructions').showModal();};$('closeHelp').onclick=()=>{audio.unlock();$('instructions').close();};$('instructions').addEventListener('close',()=>{if(helpResume&&mode==='paused')pause();helpResume=false;});
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
 hud();resize();requestAnimationFrame(frame);
 })();
