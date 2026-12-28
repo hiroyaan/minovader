@@ -5,6 +5,14 @@ const W=420,H=560,MAX_WAVE=5,settings={easy:{lives:5,speed:20,enemyShot:1.1,bull
 let mode='title',cfg=settings.easy,level=1,score=0,lives=5,best=0,shipX=W/2,invincible=0,shotTimer=0,enemyTimer=1,transition=0,direction=1,elapsed=0,last=0,drag=null;
 let enemies=[],shots=[],enemyShots=[],particles=[],keys=new Set(),held={left:new Set(),right:new Set(),fire:new Set()};
 let difficulty='easy',helpResume=false;
+const ITEM_TYPES={
+ rapid:{label:'連射アップ',symbol:'速',caption:'連射',color:'#ffcd69',seconds:10},
+ shield:{label:'バリア',symbol:'盾',caption:'バリア',color:'#75dfff',seconds:8},
+ double:{label:'得点2倍',symbol:'×2',caption:'得点',color:'#d3b1ff',seconds:12},
+ heal:{label:'ライフ回復',symbol:'+1',caption:'回復',color:'#ff99b4',seconds:0}
+};
+const powers={rapid:0,shield:0,double:0};
+let items=[],killsThisWave=0,noticeTime=0;
 // Original chiptune and effects, synthesized locally with the Web Audio API.
 // AudioContext is created/resumed only inside a user interaction.
 function createGameAudio(){
@@ -128,6 +136,8 @@ function createGameAudio(){
    case 'win': jingle([72,76,79,84,81,84,88],.13,.17);break;
    case 'lost': jingle([72,69,65,60,57],.18,.15);break;
    case 'toggle': blip(t,.085,660,.12,'triangle',880);break;
+   case 'item': jingle([76,81,84],.065,.14);break;
+   case 'block': blip(t,.10,950,.12,'triangle',460);break;
   }
  }
  // Do not queue rapid in-game effects during an interruption. A start/toggle
@@ -158,27 +168,85 @@ new ResizeObserver(resize).observe(canvas);
 function resetInput(){clearGameSelection();keys.clear();Object.values(held).forEach(s=>s.clear());drag=null;document.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));}
 function hud(){$('score').textContent=String(score).padStart(5,'0');$('best').textContent=String(Math.max(best,score)).padStart(5,'0');$('wave').textContent=String(level).padStart(2,'0')+' / 05';$('lives').textContent='♥'.repeat(Math.max(0,lives));$('lives').setAttribute('aria-label','残り'+lives+'機');}
 function save(){best=Math.max(best,score);try{localStorage.setItem('hoshizora-best-v1',String(best));}catch{}}
-function spawn(){enemies=[];shots=[];enemyShots=[];enemyTimer=1;const count=7+Math.floor((level-1)/2);for(let c=0;c<count;c++){const anchor=30+c*(W-60)/(count-1);enemies.push({x:anchor,y:72+(c*43+level*17)%100,anchor,phase:c*1.8,type:c%3,alive:true});}transition=1.4;$('toast').textContent='WAVE '+level;if(level>1)audio.effect('wave');}
-function start(){difficulty=$('difficulty').value;cfg=settings[difficulty];score=0;lives=cfg.lives;level=1;shipX=W/2;invincible=1.5;shotTimer=0;particles=[];elapsed=0;mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';audio.setPlaying(true,true);spawn();hud();audio.cue('start');}
+function powerHud(){
+ for(const kind of Object.keys(powers)){
+  const seconds=Math.ceil(powers[kind]),el=$('power-'+kind),timer=$('time-'+kind);
+  const value=seconds?seconds+'秒':'—';
+  if(timer.textContent!==value){timer.textContent=value;el.setAttribute('data-active',String(seconds>0));}
+ }
+}
+function resetItems(){
+ items=[];killsThisWave=0;noticeTime=0;
+ for(const kind of Object.keys(powers))powers[kind]=0;
+ $('itemNotice').textContent='';powerHud();
+}
+function dropItem(enemy){
+ killsThisWave++;
+ // First defeat of each wave guarantees a drop; later defeats have a 30% chance.
+ // Do not drop a reward after the very last enemy, when the game is already won.
+ if((killsThisWave!==1&&Math.random()>=.30)||items.length>=4||
+    (level===MAX_WAVE&&!enemies.some(e=>e.alive)))return;
+ const choices=lives<cfg.lives?['rapid','shield','double','heal']:['rapid','shield','double'];
+ const kind=choices[Math.floor(Math.random()*choices.length)];
+ items.push({kind,x:Math.max(21,Math.min(W-21,enemy.x)),y:enemy.y});
+}
+function collectItem(kind){
+ const spec=ITEM_TYPES[kind];if(!spec)return;
+ let message=spec.label+'！';
+ if(kind==='heal'){
+  if(lives<cfg.lives){lives++;message='ライフ +1！';}
+  else message='ライフ満タン！';
+  hud();
+ }else{
+  // Repeated pickups refresh the duration, rather than multiplying the power.
+  powers[kind]=spec.seconds;
+  if(kind==='rapid')shotTimer=Math.min(shotTimer,cfg.cool/2);
+ }
+ $('itemNotice').textContent=message;$('itemNotice').setAttribute('data-kind',kind);
+ noticeTime=1.7;powerHud();
+ burst(shipX,H-43,spec.color,12);audio.effect('item');
+}
+function updateItems(dt){
+ for(const kind of Object.keys(powers))powers[kind]=Math.max(0,powers[kind]-dt);
+ if(noticeTime>0){noticeTime=Math.max(0,noticeTime-dt);if(!noticeTime)$('itemNotice').textContent='';}
+ // A falling item remains collectable through a wave transition.
+ const remaining=[];
+ for(const item of items){
+  const prevY=item.y;item.y+=105*dt;
+  if(Math.abs(item.x-shipX)<=29&&prevY<=H-43+24&&item.y>=H-43-24){
+   collectItem(item.kind);
+  }else if(item.y<H+22)remaining.push(item);
+ }
+ items=remaining;powerHud();
+}
+function spawn(){enemies=[];shots=[];enemyShots=[];enemyTimer=1;killsThisWave=0;const count=7+Math.floor((level-1)/2);for(let c=0;c<count;c++){const anchor=30+c*(W-60)/(count-1);enemies.push({x:anchor,y:72+(c*43+level*17)%100,anchor,phase:c*1.8,type:c%3,alive:true});}transition=1.4;$('toast').textContent='WAVE '+level;if(level>1)audio.effect('wave');}
+function start(){difficulty=$('difficulty').value;cfg=settings[difficulty];score=0;lives=cfg.lives;level=1;shipX=W/2;invincible=1.5;shotTimer=0;particles=[];elapsed=0;resetItems();mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';audio.setPlaying(true,true);spawn();hud();audio.cue('start');}
 function screen(title,message,button,home=false){$('title').textContent=title;$('message').textContent=message;$('start').textContent=button;$('options').hidden=home;$('home').hidden=!home;$('overlay').hidden=false;}
 function pause(){if(mode==='playing'){mode='paused';audio.setPlaying(false);resetInput();screen('ひとやすみ','準備ができたら、つづけよう。','つづける',true);$('pause').textContent='つづける';}else if(mode==='paused'){mode='playing';audio.setPlaying(true);resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';}}
-function finish(win){mode=win?'won':'lost';audio.setPlaying(false);audio.effect(win?'win':'lost');save();resetInput();$('toast').textContent='';screen(win?'大成功！ 全部クリア！':'またチャレンジしよう！','スコア '+score+' 点 ／ ベスト '+best+' 点','もういちど',true);$('pause').textContent='一時停止';hud();}
+function finish(win){mode=win?'won':'lost';resetItems();audio.setPlaying(false);audio.effect(win?'win':'lost');save();resetInput();$('toast').textContent='';screen(win?'大成功！ 全部クリア！':'またチャレンジしよう！','スコア '+score+' 点 ／ ベスト '+best+' 点','もういちど',true);$('pause').textContent='一時停止';hud();}
 function burst(x,y,color,count=14){for(let i=0;i<count;i++){let a=Math.random()*Math.PI*2,s=30+Math.random()*90;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,t:.55,color});}}
-function damage(){if(invincible>0)return;lives--;audio.effect('damage');burst(shipX,H-43,'#ff91ab',20);invincible=2;enemyShots=[];hud();if(lives<=0)finish(false);}
+function damage(){if(powers.shield>0){burst(shipX,H-43,ITEM_TYPES.shield.color,8);audio.effect('block');return;}if(invincible>0)return;lives--;audio.effect('damage');burst(shipX,H-43,'#ff91ab',20);invincible=2;enemyShots=[];hud();if(lives<=0)finish(false);}
 function update(dt){if(mode==='playing'||mode==='title')elapsed+=dt;for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.t-=dt;}particles=particles.filter(p=>p.t>0);if(mode!=='playing')return;
  invincible=Math.max(0,invincible-dt);shotTimer-=dt;
  let move=(held.right.size||keys.has('ArrowRight')||keys.has('KeyD')?1:0)-(held.left.size||keys.has('ArrowLeft')||keys.has('KeyA')?1:0);shipX=Math.max(20,Math.min(W-20,shipX+move*260*dt));
- if((held.fire.size||keys.has('Space'))&&shotTimer<=0){shots.push({x:shipX,y:H-62});shotTimer=cfg.cool;audio.effect('shot');}
+ updateItems(dt);
+ if((held.fire.size||keys.has('Space'))&&shotTimer<=0){shots.push({x:shipX,y:H-62});shotTimer=powers.rapid>0?cfg.cool/2:cfg.cool;audio.effect('shot');}
  if(transition>0){transition-=dt;if(transition<=0)$('toast').textContent='';return;}
  const alive=enemies.filter(e=>e.alive);if(!alive.length){if(level===MAX_WAVE){finish(true);return;}level++;spawn();hud();return;}
  const speed=(cfg.speed*.23+(level-1)*1.2)*(1+(1-alive.length/enemies.length)*.3);
  for(const e of alive){e.y+=speed*dt;e.x=e.anchor+Math.sin(elapsed*1.35+e.phase)*Math.min(11,e.y*.045);}
  if(alive.some(e=>e.y>=H-85)){finish(false);return;}
  enemyTimer-=dt;if(enemyTimer<=0){let bottom=alive.filter(e=>!alive.some(o=>Math.abs(o.x-e.x)<10&&o.y>e.y));const e=bottom[Math.floor(Math.random()*bottom.length)];enemyShots.push({x:e.x,y:e.y+16});enemyTimer=cfg.enemyShot/(1+(level-1)*.12);}
- for(const b of shots){b.y-=430*dt;for(const e of alive){if(e.alive&&Math.abs(b.x-e.x)<16&&Math.abs(b.y-e.y)<25){e.alive=false;b.y=-99;score+=(3-e.type)*10;audio.effect('hit');burst(e.x,e.y,['#ceab73','#b6c985','#c48d62'][e.type]);hud();break;}}}
+ for(const b of shots){b.y-=430*dt;for(const e of alive){if(e.alive&&Math.abs(b.x-e.x)<16&&Math.abs(b.y-e.y)<25){e.alive=false;b.y=-99;score+=(3-e.type)*10*(powers.double>0?2:1);dropItem(e);audio.effect('hit');burst(e.x,e.y,['#ceab73','#b6c985','#c48d62'][e.type]);hud();break;}}}
  shots=shots.filter(b=>b.y>-20);for(const b of enemyShots){b.y+=(cfg.bullet+(level-1)*10)*dt;if(Math.abs(b.x-shipX)<17&&Math.abs(b.y-(H-43))<17){b.y=H+99;damage();if(mode!=='playing')break;}}enemyShots=enemyShots.filter(b=>b.y<H+20);
 }
-function ship(){ctx.save();ctx.translate(shipX,H-43);if(invincible>0&&Math.floor(elapsed*12)%2===0)ctx.globalAlpha=.35;ctx.fillStyle='#80f4d1';ctx.beginPath();ctx.moveTo(0,-20);ctx.lineTo(19,14);ctx.lineTo(8,10);ctx.lineTo(0,14);ctx.lineTo(-8,10);ctx.lineTo(-19,14);ctx.closePath();ctx.fill();ctx.fillStyle='#f6ffff';ctx.fillRect(-4,-5,8,13);ctx.fillStyle='#ffbc75';ctx.fillRect(-4,15,8,6+Math.sin(elapsed*25)*3);ctx.restore();}
+function ship(){
+ if(powers.shield>0){
+  ctx.save();ctx.translate(shipX,H-43);ctx.beginPath();ctx.arc(0,0,31,0,Math.PI*2);
+  ctx.fillStyle='#75dfff18';ctx.fill();ctx.strokeStyle=ITEM_TYPES.shield.color;ctx.lineWidth=2.4;
+  ctx.globalAlpha=powers.shield<2?.55+.35*Math.sin(elapsed*18):.95;ctx.stroke();ctx.restore();
+ }
+ ctx.save();ctx.translate(shipX,H-43);if(invincible>0&&Math.floor(elapsed*12)%2===0)ctx.globalAlpha=.35;ctx.fillStyle='#80f4d1';ctx.beginPath();ctx.moveTo(0,-20);ctx.lineTo(19,14);ctx.lineTo(8,10);ctx.lineTo(0,14);ctx.lineTo(-8,10);ctx.lineTo(-19,14);ctx.closePath();ctx.fill();ctx.fillStyle='#f6ffff';ctx.fillRect(-4,-5,8,13);ctx.fillStyle='#ffbc75';ctx.fillRect(-4,15,8,6+Math.sin(elapsed*25)*3);ctx.restore();}
 function bagworm(e){
  const palette=[['#b18a58','#e0bd85','#74603b'],['#91a16d','#ced79e','#54623b'],['#b07b58','#e0b28a','#71513a']][e.type];
  const angle=Math.atan2(e.x-e.anchor,e.y-20);
@@ -193,6 +261,19 @@ function bagworm(e){
  for(let r=0;r<5;r++){for(let side=-1;side<=1;side+=2){const x=side*(r%2?4:6),y=-14+r*8;ctx.fillStyle=palette[(r+(side===1?1:0))%2];ctx.beginPath();ctx.ellipse(x,y,4.7,9,side*.43,0,Math.PI*2);ctx.fill();ctx.strokeStyle=palette[2];ctx.lineWidth=.8;ctx.beginPath();ctx.moveTo(x-side*2,y-5);ctx.lineTo(x+side*2,y+6);ctx.stroke();}}
  ctx.strokeStyle=palette[1];ctx.lineWidth=2.3;ctx.beginPath();ctx.moveTo(-11,-10);ctx.lineTo(-8,7);ctx.moveTo(7,-4);ctx.lineTo(12,12);ctx.moveTo(-3,7);ctx.lineTo(0,24);ctx.stroke();ctx.restore();
 }
+function drawItems(){
+ for(const item of items){
+  const spec=ITEM_TYPES[item.kind];ctx.save();ctx.translate(item.x,item.y);
+  ctx.shadowBlur=9;ctx.shadowColor=spec.color;
+  ctx.beginPath();ctx.arc(0,0,16,0,Math.PI*2);ctx.fillStyle='#17312c';ctx.fill();
+  ctx.strokeStyle=spec.color;ctx.lineWidth=2.6;ctx.stroke();ctx.shadowBlur=0;
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 19px system-ui,sans-serif';
+  ctx.fillStyle=spec.color;ctx.fillText(spec.symbol,0,0);
+  ctx.font='bold 13px system-ui,sans-serif';ctx.lineWidth=3;
+  ctx.strokeStyle='#081c1b';ctx.strokeText(spec.caption,0,26);ctx.fillText(spec.caption,0,26);
+  ctx.restore();
+ }
+}
 function draw(){const cw=canvas.width,ch=canvas.height;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cw,ch);const scale=Math.min(cw/W,ch/H),ox=(cw-W*scale)/2,oy=(ch-H*scale)/2;ctx.setTransform(scale,0,0,scale,ox,oy);
  ctx.fillStyle='#bbd89d';for(const s of stars){ctx.globalAlpha=.1+s.r*.1;ctx.beginPath();ctx.arc(s.x+Math.sin(elapsed*.25+s.x)*4,(s.y+elapsed*s.s*.2)%H,s.r,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
  // A branch across the top makes each silk thread's anchor visible.
@@ -200,6 +281,7 @@ function draw(){const cw=canvas.width,ch=canvas.height;ctx.setTransform(1,0,0,1,
  for(let i=0;i<9;i++){ctx.save();ctx.translate(16+i*49,17);ctx.rotate((i%2?1:-1)*.45);ctx.fillStyle=i%2?'#4f7957':'#6c8c5e';ctx.beginPath();ctx.ellipse(0,9,6,14,.5,0,Math.PI*2);ctx.fill();ctx.restore();}ctx.lineCap='butt';
  ctx.strokeStyle='#4a6c57';ctx.setLineDash([3,7]);ctx.beginPath();ctx.moveTo(12,H-83);ctx.lineTo(W-12,H-83);ctx.stroke();ctx.setLineDash([]);
  for(const e of enemies){if(e.alive)bagworm(e);}
+ drawItems();
  ctx.shadowBlur=8;ctx.shadowColor='#b1ffef';ctx.fillStyle='#b1ffef';for(const b of shots)ctx.fillRect(b.x-2,b.y-8,4,14);ctx.shadowColor='#ffc083';ctx.fillStyle='#ffc083';for(const b of enemyShots){ctx.beginPath();ctx.ellipse(b.x,b.y,3,6,.3,0,Math.PI*2);ctx.fill();}ctx.shadowBlur=0;
  for(const p of particles){ctx.globalAlpha=Math.max(0,p.t/.55);ctx.fillStyle=p.color;ctx.fillRect(p.x-2,p.y-2,4,4);}ctx.globalAlpha=1;ship();}
 function frame(now){const dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);draw();audio.tick();requestAnimationFrame(frame);}
@@ -291,8 +373,8 @@ for(const ev of ['touchend','touchcancel'])document.addEventListener(ev,e=>{
 },true);
 document.addEventListener('keydown',e=>{if(e.target.matches('select,input,textarea')||$('instructions').open)return;if(['ArrowLeft','ArrowRight','Space','KeyA','KeyD'].includes(e.code)&&mode==='playing'){e.preventDefault();audio.unlock();if(!e.repeat&&e.code!=='Space')audio.effect('move');keys.add(e.code);}if(e.code==='KeyP'&&!e.repeat){audio.unlock();pause();}});document.addEventListener('keyup',e=>keys.delete(e.code));
 window.addEventListener('blur',()=>{if(mode==='playing')pause();else audio.silence();resetInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(mode==='playing')pause();else audio.silence();}});window.addEventListener('pagehide',()=>{if(mode==='playing')pause();else audio.silence();save();resetInput();});
-$('start').onclick=()=>{audio.unlock();mode==='paused'?pause():start();};$('pause').onclick=()=>{audio.unlock();pause();};$('home').onclick=()=>{save();mode='title';audio.setPlaying(false,true);resetInput();enemies=[];shots=[];enemyShots=[];$('toast').textContent='';$('pause').textContent='一時停止';screen('みのむし、ぶらりん！','全5ウェーブにチャレンジしよう。','あそぶ');};
+$('start').onclick=()=>{audio.unlock();mode==='paused'?pause():start();};$('pause').onclick=()=>{audio.unlock();pause();};$('home').onclick=()=>{save();mode='title';audio.setPlaying(false,true);resetInput();resetItems();enemies=[];shots=[];enemyShots=[];$('toast').textContent='';$('pause').textContent='一時停止';screen('みのむし、ぶらりん！','全5ウェーブにチャレンジしよう。','あそぶ');};
 $('help').onclick=()=>{helpResume=mode==='playing';if(helpResume)pause();$('instructions').showModal();};$('closeHelp').onclick=()=>{audio.unlock();$('instructions').close();};$('instructions').addEventListener('close',()=>{if(helpResume&&mode==='paused')pause();helpResume=false;});
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
-hud();resize();requestAnimationFrame(frame);
+powerHud();hud();resize();requestAnimationFrame(frame);
 })();

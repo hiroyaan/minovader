@@ -15,16 +15,34 @@
    Keep normal tapping and native difficulty selection available. */
 .app,.app *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .controls,.controls *,.hint{touch-action:none}
+/* Compact, persistent status row: no layout changes when a power-up starts. */
+.hud{flex-direction:column;align-items:stretch;gap:6px}.hudStats{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.powerHud{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.power{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:3px;padding:4px 6px;border:1px solid #365047;border-radius:7px;background:#0e2521;color:#a1b8b4;font-size:11px;line-height:1.1;white-space:nowrap}
+.power b{font-size:11px;font-variant-numeric:tabular-nums;font-weight:750}
+.power[data-active="true"]{color:var(--power-color);border-color:var(--power-color);background:#22372e}
+.pickupNotice{position:absolute;bottom:17%;left:50%;transform:translateX(-50%);max-width:90%;padding:7px 11px;border:1px solid currentColor;border-radius:10px;background:#0d2522ed;white-space:nowrap;text-align:center;pointer-events:none;font-weight:800;font-size:clamp(13px,3.8vw,18px);color:#b7f8ce}
+.pickupNotice:empty{display:none}.pickupNotice[data-kind="rapid"]{color:#ffcd69}.pickupNotice[data-kind="shield"]{color:#75dfff}.pickupNotice[data-kind="double"]{color:#d3b1ff}.pickupNotice[data-kind="heal"]{color:#ff99b4}
+.itemLegend{display:grid;grid-template-columns:auto 1fr;gap:7px 10px;align-items:center;text-align:left;margin:12px 0;font-size:14px;line-height:1.45}
+.itemLegend dt{margin:0;width:40px;padding:3px;border:1px solid currentColor;border-radius:7px;text-align:center;font-weight:800}
+.itemLegend dd{margin:0;color:#e1ede6}dialog{max-height:calc(100dvh - 28px);overflow:auto}
+@media(max-width:360px){.hudStats{gap:5px}.power{font-size:10px;padding:4px}.power b{font-size:10px}}
+@media(orientation:landscape) and (max-height:500px){.hudStats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 5px}.hudStats strong{font-size:14px}.hudStats .life{font-size:12px;white-space:nowrap}.powerHud{grid-template-columns:1fr;gap:3px}.power{padding:3px 5px}.hud{gap:5px}}
 </style>
 </head>
 <body>
 <main class="app" id="gameApp">
 <header><div class="brand"><small>MINOVADER · ぶらりん大作戦</small><h1>ミノベーダー</h1></div><div class="tools"><button class="tool" id="sound" aria-label="ゲームの音" aria-pressed="true" title="効果音とBGMの切替">音 ON</button><button class="tool" id="help" aria-label="遊び方">？</button><button class="tool" id="pause">一時停止</button></div></header>
-<section class="hud" aria-label="ゲームの記録"><div><label>SCORE</label><strong id="score">00000</strong></div><div><label>BEST</label><strong id="best">00000</strong></div><div><label>WAVE</label><strong id="wave">01 / 05</strong></div><div><label>LIFE</label><strong class="life" id="lives" aria-label="残り5機">♥♥♥♥♥</strong></div></section>
-<section class="stage"><canvas id="game" aria-label="ゲーム画面。下のボタンで移動と発射ができます。"></canvas><div class="toast" id="toast" aria-live="polite"></div><div class="overlay" id="overlay"><div class="card"><div class="planet" aria-hidden="true"></div><h2 id="title">みのむし、ぶらりん！</h2><p id="message">糸にぶら下がる、みのむしたち。<br>ゆらゆら降りてくるよ！</p><div id="options" class="difficulty"><label for="difficulty">むずかしさ</label><select id="difficulty"><option value="easy">やさしい</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select></div><button class="primary" id="start">あそぶ</button><button class="secondary" id="home" hidden>タイトルへ</button></div></div></section>
+<section class="hud" aria-label="ゲームの記録"><div class="hudStats"><div><label>SCORE</label><strong id="score">00000</strong></div><div><label>BEST</label><strong id="best">00000</strong></div><div><label>WAVE</label><strong id="wave">01 / 05</strong></div><div><label>LIFE</label><strong class="life" id="lives" aria-label="残り5機">♥♥♥♥♥</strong></div></div><div class="powerHud" aria-label="アイテム効果">
+<div class="power" id="power-rapid" data-active="false" style="--power-color:#ffcd69"><span>連射</span><b id="time-rapid">—</b></div>
+<div class="power" id="power-shield" data-active="false" style="--power-color:#75dfff"><span>バリア</span><b id="time-shield">—</b></div>
+<div class="power" id="power-double" data-active="false" style="--power-color:#d3b1ff"><span>得点2倍</span><b id="time-double">—</b></div></div></section>
+<section class="stage"><canvas id="game" aria-label="ゲーム画面。下のボタンで移動と発射ができます。"></canvas><div class="toast" id="toast" aria-live="polite"></div><div class="pickupNotice" id="itemNotice" role="status"></div><div class="overlay" id="overlay"><div class="card"><div class="planet" aria-hidden="true"></div><h2 id="title">みのむし、ぶらりん！</h2><p id="message">糸にぶら下がる、みのむしたち。<br>ゆらゆら降りてくるよ！<br>アイテムを取ってパワーアップ！</p><div id="options" class="difficulty"><label for="difficulty">むずかしさ</label><select id="difficulty"><option value="easy">やさしい</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select></div><button class="primary" id="start">あそぶ</button><button class="secondary" id="home" hidden>タイトルへ</button></div></div></section>
 <p class="hint" id="gameHint">左右ボタンで移動 ／ はっしゃは長押しで連射</p>
 <nav class="controls" id="gameControls" aria-label="タッチ操作"><button class="pad" id="left" aria-label="左へ移動">◀</button><button class="pad" id="right" aria-label="右へ移動">▶</button><button class="pad fire" id="fire">はっしゃ</button></nav>
 </main>
-<dialog id="instructions"><h2>あそびかた</h2><p>◀ ▶ を押して左右に移動。<br>「はっしゃ」は押し続けると連射！<br>画面を指でなぞっても移動できます。</p><p>全5ウェーブをクリアすると大成功。<br>落ちてくる弾をよけて、みのむしをねらおう。<br>みのむしが下のラインに着くとゲーム終了です。</p><p>パソコン：左右キーで移動、スペースで発射、Pで一時停止。<br>記録はこの端末・ブラウザ内に保存します。<br>「音 ON／OFF」で効果音とBGMを切り替えられます。</p><button class="primary" id="closeHelp">とじる</button></dialog>
-<script src="./game.js?v=4"></script>
+<dialog id="instructions"><h2>あそびかた</h2><p>◀ ▶ を押して左右に移動。<br>「はっしゃ」は押し続けると連射！<br>画面を指でなぞっても移動できます。</p><p>全5ウェーブをクリアすると大成功。<br>落ちてくる弾をよけて、みのむしをねらおう。<br>みのむしが下のラインに着くとゲーム終了です。</p><p>パソコン：左右キーで移動、スペースで発射、Pで一時停止。<br>記録はこの端末・ブラウザ内に保存します。<br>「音 ON／OFF」で効果音とBGMを切り替えられます。</p>
+<p><strong>アイテム</strong><br>みのむしを倒すと出現。落ちてきたアイテムを自機で取ろう！</p>
+<dl class="itemLegend"><dt style="color:#ffcd69">速</dt><dd>連射アップ：10秒間、発射間隔が半分に。</dd><dt style="color:#75dfff">盾</dt><dd>バリア：8秒間、敵の弾から守る。</dd><dt style="color:#d3b1ff">×2</dt><dd>得点2倍：12秒間、倒した敵の得点が2倍に。</dd><dt style="color:#ff99b4">+1</dt><dd>ライフ回復：1機回復（初期ライフが上限）。</dd></dl><button class="primary" id="closeHelp">とじる</button></dialog>
+<script src="./game.js?v=5"></script>
 </body></html>
