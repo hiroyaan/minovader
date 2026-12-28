@@ -13,6 +13,37 @@ const ITEM_TYPES={
 };
 const powers={rapid:0,shield:0,double:0};
 let items=[],killsThisWave=0,noticeTime=0;
+// The sprite atlas has twelve zodiac rows followed by Halloween and Christmas,
+// and four columns in the exact item order below. Dates use Japan Standard Time.
+const ZODIAC_NAMES=['ねずみ','うし','とら','うさぎ','たつ','へび','うま','ひつじ','さる','とり','いぬ','いのしし'];
+const SPRITE_COLS={rapid:0,shield:1,double:2,heal:3};
+const SPRITE_SIZE=112;
+function seasonFor(date){
+ const jst=new Date(date.getTime()+9*60*60*1000);
+ const year=jst.getUTCFullYear(),day=(jst.getUTCMonth()+1)*100+jst.getUTCDate();
+ if(day>=1115&&day<=1225)return {row:13,name:'クリスマス',year};
+ if(day>=915&&day<=1114)return {row:12,name:'ハロウィーン',year};
+ const zodiacYear=day>=1226?year+1:year;
+ const row=((zodiacYear-2020)%12+12)%12;
+ return {row,name:zodiacYear+'年の干支・'+ZODIAC_NAMES[row],year:zodiacYear};
+}
+let currentSeason=seasonFor(new Date()),seasonCheckTime=-Infinity;
+const characterAtlas=typeof Image==='function'?new Image():null;
+if(characterAtlas)characterAtlas.src='./character-sprites.png?v=6';
+function refreshSeason(force=false){
+ const now=Date.now();
+ if(!force&&now>=seasonCheckTime&&now-seasonCheckTime<1000)return;
+ seasonCheckTime=now;const season=seasonFor(new Date(now));
+ if(!force&&currentSeason.row===season.row&&currentSeason.name===season.name)return;
+ currentSeason=season;
+ for(const id of ['seasonName','helpSeasonName']){
+  const el=$(id);if(el)el.textContent=season.name;
+ }
+ const pos=season.row*100/13+'%';
+ for(const id of ['seasonPreview','helpSeason']){
+  const el=$(id);if(el)el.setAttribute('style','--sprite-y:'+pos);
+ }
+}
 // Original chiptune and effects, synthesized locally with the Web Audio API.
 // AudioContext is created/resumed only inside a user interaction.
 function createGameAudio(){
@@ -188,7 +219,7 @@ function dropItem(enemy){
     (level===MAX_WAVE&&!enemies.some(e=>e.alive)))return;
  const choices=lives<cfg.lives?['rapid','shield','double','heal']:['rapid','shield','double'];
  const kind=choices[Math.floor(Math.random()*choices.length)];
- items.push({kind,x:Math.max(21,Math.min(W-21,enemy.x)),y:enemy.y});
+ items.push({kind,x:Math.max(33,Math.min(W-33,enemy.x)),y:enemy.y});
 }
 function collectItem(kind){
  const spec=ITEM_TYPES[kind];if(!spec)return;
@@ -213,15 +244,15 @@ function updateItems(dt){
  const remaining=[];
  for(const item of items){
   const prevY=item.y;item.y+=105*dt;
-  if(Math.abs(item.x-shipX)<=29&&prevY<=H-43+24&&item.y>=H-43-24){
+  if(Math.abs(item.x-shipX)<=34&&prevY<=H-43+30&&item.y>=H-43-30){
    collectItem(item.kind);
-  }else if(item.y<H+22)remaining.push(item);
+  }else if(item.y<H+32)remaining.push(item);
  }
  items=remaining;powerHud();
 }
 function spawn(){enemies=[];shots=[];enemyShots=[];enemyTimer=1;killsThisWave=0;const count=7+Math.floor((level-1)/2);for(let c=0;c<count;c++){const anchor=30+c*(W-60)/(count-1);enemies.push({x:anchor,y:72+(c*43+level*17)%100,anchor,phase:c*1.8,type:c%3,alive:true});}transition=1.4;$('toast').textContent='WAVE '+level;if(level>1)audio.effect('wave');}
-function start(){difficulty=$('difficulty').value;cfg=settings[difficulty];score=0;lives=cfg.lives;level=1;shipX=W/2;invincible=1.5;shotTimer=0;particles=[];elapsed=0;resetItems();mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';audio.setPlaying(true,true);spawn();hud();audio.cue('start');}
-function screen(title,message,button,home=false){$('title').textContent=title;$('message').textContent=message;$('start').textContent=button;$('options').hidden=home;$('home').hidden=!home;$('overlay').hidden=false;}
+function start(){refreshSeason(true);difficulty=$('difficulty').value;cfg=settings[difficulty];score=0;lives=cfg.lives;level=1;shipX=W/2;invincible=1.5;shotTimer=0;particles=[];elapsed=0;resetItems();mode='playing';resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';audio.setPlaying(true,true);spawn();hud();audio.cue('start');}
+function screen(title,message,button,home=false){$('title').textContent=title;$('message').textContent=message;$('start').textContent=button;$('options').hidden=home;$('home').hidden=!home;const seasonal=$('seasonPreview');if(seasonal)seasonal.hidden=mode!=='title';$('overlay').hidden=false;}
 function pause(){if(mode==='playing'){mode='paused';audio.setPlaying(false);resetInput();screen('ひとやすみ','準備ができたら、つづけよう。','つづける',true);$('pause').textContent='つづける';}else if(mode==='paused'){mode='playing';audio.setPlaying(true);resetInput();$('overlay').hidden=true;$('pause').textContent='一時停止';}}
 function finish(win){mode=win?'won':'lost';resetItems();audio.setPlaying(false);audio.effect(win?'win':'lost');save();resetInput();$('toast').textContent='';screen(win?'大成功！ 全部クリア！':'またチャレンジしよう！','スコア '+score+' 点 ／ ベスト '+best+' 点','もういちど',true);$('pause').textContent='一時停止';hud();}
 function burst(x,y,color,count=14){for(let i=0;i<count;i++){let a=Math.random()*Math.PI*2,s=30+Math.random()*90;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,t:.55,color});}}
@@ -264,13 +295,25 @@ function bagworm(e){
 function drawItems(){
  for(const item of items){
   const spec=ITEM_TYPES[item.kind];ctx.save();ctx.translate(item.x,item.y);
-  ctx.shadowBlur=9;ctx.shadowColor=spec.color;
-  ctx.beginPath();ctx.arc(0,0,16,0,Math.PI*2);ctx.fillStyle='#17312c';ctx.fill();
+  ctx.shadowBlur=8;ctx.shadowColor=spec.color;
+  ctx.beginPath();ctx.arc(0,-4,29,0,Math.PI*2);ctx.fillStyle='#203d35ee';ctx.fill();
   ctx.strokeStyle=spec.color;ctx.lineWidth=2.6;ctx.stroke();ctx.shadowBlur=0;
-  ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 19px system-ui,sans-serif';
-  ctx.fillStyle=spec.color;ctx.fillText(spec.symbol,0,0);
-  ctx.font='bold 13px system-ui,sans-serif';ctx.lineWidth=3;
-  ctx.strokeStyle='#081c1b';ctx.strokeText(spec.caption,0,26);ctx.fillText(spec.caption,0,26);
+  const loaded=characterAtlas&&characterAtlas.complete&&characterAtlas.naturalWidth===448&&characterAtlas.naturalHeight===1568;
+  if(loaded){
+   ctx.drawImage(characterAtlas,SPRITE_COLS[item.kind]*SPRITE_SIZE,currentSeason.row*SPRITE_SIZE,
+    SPRITE_SIZE,SPRITE_SIZE,-29,-34,58,58);
+  }else{
+   // Always remain playable, even if the artwork could not be loaded.
+   ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 25px system-ui,sans-serif';
+   ctx.fillStyle=spec.color;ctx.fillText(spec.symbol,0,-4);
+  }
+  const caption=spec.symbol+' '+spec.caption;
+  ctx.beginPath();ctx.moveTo(-27,23);ctx.lineTo(27,23);ctx.quadraticCurveTo(32,23,32,28);
+  ctx.lineTo(32,36);ctx.quadraticCurveTo(32,41,27,41);ctx.lineTo(-27,41);
+  ctx.quadraticCurveTo(-32,41,-32,36);ctx.lineTo(-32,28);ctx.quadraticCurveTo(-32,23,-27,23);ctx.closePath();
+  ctx.fillStyle='#102923';ctx.fill();ctx.strokeStyle=spec.color;ctx.lineWidth=1.3;ctx.stroke();
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui,sans-serif';
+  ctx.fillStyle=spec.color;ctx.fillText(caption,0,32);
   ctx.restore();
  }
 }
@@ -284,7 +327,7 @@ function draw(){const cw=canvas.width,ch=canvas.height;ctx.setTransform(1,0,0,1,
  drawItems();
  ctx.shadowBlur=8;ctx.shadowColor='#b1ffef';ctx.fillStyle='#b1ffef';for(const b of shots)ctx.fillRect(b.x-2,b.y-8,4,14);ctx.shadowColor='#ffc083';ctx.fillStyle='#ffc083';for(const b of enemyShots){ctx.beginPath();ctx.ellipse(b.x,b.y,3,6,.3,0,Math.PI*2);ctx.fill();}ctx.shadowBlur=0;
  for(const p of particles){ctx.globalAlpha=Math.max(0,p.t/.55);ctx.fillStyle=p.color;ctx.fillRect(p.x-2,p.y-2,4,4);}ctx.globalAlpha=1;ship();}
-function frame(now){const dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);draw();audio.tick();requestAnimationFrame(frame);}
+function frame(now){const dt=Math.min((now-last)/1000||0,.04);last=now;refreshSeason();update(dt);draw();audio.tick();requestAnimationFrame(frame);}
 // Game UI must not enter the iOS text-selection / context-menu mode.
 const app=$('gameApp'),controls=$('gameControls'),hint=$('gameHint');
 const padIds=['left','right','fire'];
@@ -372,9 +415,9 @@ for(const ev of ['touchend','touchcancel'])document.addEventListener(ev,e=>{
  for(const t of Array.from(e.changedTouches))releaseInput(touchKey(t));
 },true);
 document.addEventListener('keydown',e=>{if(e.target.matches('select,input,textarea')||$('instructions').open)return;if(['ArrowLeft','ArrowRight','Space','KeyA','KeyD'].includes(e.code)&&mode==='playing'){e.preventDefault();audio.unlock();if(!e.repeat&&e.code!=='Space')audio.effect('move');keys.add(e.code);}if(e.code==='KeyP'&&!e.repeat){audio.unlock();pause();}});document.addEventListener('keyup',e=>keys.delete(e.code));
-window.addEventListener('blur',()=>{if(mode==='playing')pause();else audio.silence();resetInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(mode==='playing')pause();else audio.silence();}});window.addEventListener('pagehide',()=>{if(mode==='playing')pause();else audio.silence();save();resetInput();});
+window.addEventListener('blur',()=>{if(mode==='playing')pause();else audio.silence();resetInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(mode==='playing')pause();else audio.silence();}else refreshSeason(true);});window.addEventListener('pagehide',()=>{if(mode==='playing')pause();else audio.silence();save();resetInput();});
 $('start').onclick=()=>{audio.unlock();mode==='paused'?pause():start();};$('pause').onclick=()=>{audio.unlock();pause();};$('home').onclick=()=>{save();mode='title';audio.setPlaying(false,true);resetInput();resetItems();enemies=[];shots=[];enemyShots=[];$('toast').textContent='';$('pause').textContent='一時停止';screen('みのむし、ぶらりん！','全5ウェーブにチャレンジしよう。','あそぶ');};
 $('help').onclick=()=>{helpResume=mode==='playing';if(helpResume)pause();$('instructions').showModal();};$('closeHelp').onclick=()=>{audio.unlock();$('instructions').close();};$('instructions').addEventListener('close',()=>{if(helpResume&&mode==='paused')pause();helpResume=false;});
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
-powerHud();hud();resize();requestAnimationFrame(frame);
+refreshSeason(true);powerHud();hud();resize();requestAnimationFrame(frame);
 })();

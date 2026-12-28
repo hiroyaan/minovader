@@ -28,6 +28,17 @@
 .itemLegend dd{margin:0;color:#e1ede6}dialog{max-height:calc(100dvh - 28px);overflow:auto}
 @media(max-width:360px){.hudStats{gap:5px}.power{font-size:10px;padding:4px}.power b{font-size:10px}}
 @media(orientation:landscape) and (max-height:500px){.hudStats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 5px}.hudStats strong{font-size:14px}.hudStats .life{font-size:12px;white-space:nowrap}.powerHud{grid-template-columns:1fr;gap:3px}.power{padding:3px 5px}.hud{gap:5px}}
+/* Seasonal character previews use the same atlas as falling items. */
+.seasonPreview{display:flex;flex-direction:column;align-items:center;gap:3px;margin:7px 0 3px;color:#b6d8c4}
+.seasonPreview>span{font-size:12px;font-weight:700;line-height:1.2}
+.seasonStrip{display:flex;gap:8px;align-items:center;justify-content:center}
+.seasonSprite{display:inline-block;flex:none;width:40px;height:40px;background-image:url('./character-sprites.png?v=6');background-repeat:no-repeat;background-size:400% 1400%;background-position:var(--sprite-x,0%) var(--sprite-y,0%)}
+.seasonSprite.rapid{--sprite-x:0%;box-shadow:0 2px 0 #ffcd69}.seasonSprite.shield{--sprite-x:33.333333%;box-shadow:0 2px 0 #75dfff}.seasonSprite.double{--sprite-x:66.666667%;box-shadow:0 2px 0 #d3b1ff}.seasonSprite.heal{--sprite-x:100%;box-shadow:0 2px 0 #ff99b4}
+.itemLegend dt{width:57px;padding:2px;display:flex;flex-direction:column;align-items:center;gap:1px;font-size:12px}
+.itemLegend dt .seasonSprite{box-shadow:none;width:40px;height:40px}
+.galleryLink{color:#a8f4d5;text-decoration:underline;text-underline-offset:3px;display:inline-block;margin:4px 0 13px}
+@media(max-height:650px){.seasonPreview{margin:3px 0;gap:2px}.seasonStrip{gap:6px}.seasonPreview .seasonSprite{width:30px;height:30px}.seasonPreview>span{font-size:11px}.card .difficulty{margin:7px 0}}
+@media(orientation:landscape) and (max-height:500px){.seasonPreview{flex-direction:row;justify-content:center;gap:8px}.seasonPreview .seasonSprite{width:25px;height:25px}}
 </style>
 </head>
 <body>
@@ -37,12 +48,12 @@
 <div class="power" id="power-rapid" data-active="false" style="--power-color:#ffcd69"><span>連射</span><b id="time-rapid">—</b></div>
 <div class="power" id="power-shield" data-active="false" style="--power-color:#75dfff"><span>バリア</span><b id="time-shield">—</b></div>
 <div class="power" id="power-double" data-active="false" style="--power-color:#d3b1ff"><span>得点2倍</span><b id="time-double">—</b></div></div></section>
-<section class="stage"><canvas id="game" aria-label="ゲーム画面。下のボタンで移動と発射ができます。"></canvas><div class="toast" id="toast" aria-live="polite"></div><div class="pickupNotice" id="itemNotice" role="status"></div><div class="overlay" id="overlay"><div class="card"><div class="planet" aria-hidden="true"></div><h2 id="title">みのむし、ぶらりん！</h2><p id="message">糸にぶら下がる、みのむしたち。<br>ゆらゆら降りてくるよ！<br>アイテムを取ってパワーアップ！</p><div id="options" class="difficulty"><label for="difficulty">むずかしさ</label><select id="difficulty"><option value="easy">やさしい</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select></div><button class="primary" id="start">あそぶ</button><button class="secondary" id="home" hidden>タイトルへ</button></div></div></section>
+<section class="stage"><canvas id="game" aria-label="ゲーム画面。下のボタンで移動と発射ができます。"></canvas><div class="toast" id="toast" aria-live="polite"></div><div class="pickupNotice" id="itemNotice" role="status"></div><div class="overlay" id="overlay"><div class="card"><div class="planet" aria-hidden="true"></div><h2 id="title">みのむし、ぶらりん！</h2><p id="message">糸にぶら下がる、みのむしたち。<br>ゆらゆら降りてくるよ！<br>アイテムを取ってパワーアップ！</p><div class="seasonPreview" id="seasonPreview" aria-label="今の季節のアイテムキャラクター"><span id="seasonName"></span><div class="seasonStrip"><span class="seasonSprite rapid" role="img" aria-label="連射アップ"></span><span class="seasonSprite shield" role="img" aria-label="バリア"></span><span class="seasonSprite double" role="img" aria-label="得点2倍"></span><span class="seasonSprite heal" role="img" aria-label="ライフ回復"></span></div></div><div id="options" class="difficulty"><label for="difficulty">むずかしさ</label><select id="difficulty"><option value="easy">やさしい</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select></div><button class="primary" id="start">あそぶ</button><button class="secondary" id="home" hidden>タイトルへ</button></div></div></section>
 <p class="hint" id="gameHint">左右ボタンで移動 ／ はっしゃは長押しで連射</p>
 <nav class="controls" id="gameControls" aria-label="タッチ操作"><button class="pad" id="left" aria-label="左へ移動">◀</button><button class="pad" id="right" aria-label="右へ移動">▶</button><button class="pad fire" id="fire">はっしゃ</button></nav>
 </main>
 <dialog id="instructions"><h2>あそびかた</h2><p>◀ ▶ を押して左右に移動。<br>「はっしゃ」は押し続けると連射！<br>画面を指でなぞっても移動できます。</p><p>全5ウェーブをクリアすると大成功。<br>落ちてくる弾をよけて、みのむしをねらおう。<br>みのむしが下のラインに着くとゲーム終了です。</p><p>パソコン：左右キーで移動、スペースで発射、Pで一時停止。<br>記録はこの端末・ブラウザ内に保存します。<br>「音 ON／OFF」で効果音とBGMを切り替えられます。</p>
-<p><strong>アイテム</strong><br>みのむしを倒すと出現。落ちてきたアイテムを自機で取ろう！</p>
-<dl class="itemLegend"><dt style="color:#ffcd69">速</dt><dd>連射アップ：10秒間、発射間隔が半分に。</dd><dt style="color:#75dfff">盾</dt><dd>バリア：8秒間、敵の弾から守る。</dd><dt style="color:#d3b1ff">×2</dt><dd>得点2倍：12秒間、倒した敵の得点が2倍に。</dd><dt style="color:#ff99b4">+1</dt><dd>ライフ回復：1機回復（初期ライフが上限）。</dd></dl><button class="primary" id="closeHelp">とじる</button></dialog>
-<script src="./game.js?v=5"></script>
+<p><strong>アイテム</strong><br>みのむしを倒すと出現。落ちてきたアイテムを自機で取ろう！<br>現在のテーマ：<strong id="helpSeasonName"></strong>（日本時間で自動切替）</p>
+<dl class="itemLegend" id="helpSeason"><dt style="color:#ffcd69"><span class="seasonSprite rapid" aria-hidden="true"></span>速</dt><dd>連射アップ：10秒間、発射間隔が半分に。</dd><dt style="color:#75dfff"><span class="seasonSprite shield" aria-hidden="true"></span>盾</dt><dd>バリア：8秒間、敵の弾から守る。</dd><dt style="color:#d3b1ff"><span class="seasonSprite double" aria-hidden="true"></span>×2</dt><dd>得点2倍：12秒間、倒した敵の得点が2倍に。</dd><dt style="color:#ff99b4"><span class="seasonSprite heal" aria-hidden="true"></span>+1</dt><dd>ライフ回復：1機回復（初期ライフが上限）。</dd></dl><a class="galleryLink" href="./characters.html" target="_blank" rel="noopener">全56種類のキャラクターを見る</a><button class="primary" id="closeHelp">とじる</button></dialog>
+<script src="./game.js?v=6"></script>
 </body></html>
