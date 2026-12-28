@@ -155,7 +155,7 @@ try{best=Number(localStorage.getItem('hoshizora-best-v1'))||0;}catch{}
 const stars=Array.from({length:65},(_,i)=>({x:(i*137.51)%W,y:(i*83.37)%H,r:i%4===0?1.5:.7,s:7+i%15}));
 function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);}
 new ResizeObserver(resize).observe(canvas);
-function resetInput(){keys.clear();Object.values(held).forEach(s=>s.clear());drag=null;document.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));}
+function resetInput(){clearGameSelection();keys.clear();Object.values(held).forEach(s=>s.clear());drag=null;document.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));}
 function hud(){$('score').textContent=String(score).padStart(5,'0');$('best').textContent=String(Math.max(best,score)).padStart(5,'0');$('wave').textContent=String(level).padStart(2,'0')+' / 05';$('lives').textContent='♥'.repeat(Math.max(0,lives));$('lives').setAttribute('aria-label','残り'+lives+'機');}
 function save(){best=Math.max(best,score);try{localStorage.setItem('hoshizora-best-v1',String(best));}catch{}}
 function spawn(){enemies=[];shots=[];enemyShots=[];enemyTimer=1;const count=7+Math.floor((level-1)/2);for(let c=0;c<count;c++){const anchor=30+c*(W-60)/(count-1);enemies.push({x:anchor,y:72+(c*43+level*17)%100,anchor,phase:c*1.8,type:c%3,alive:true});}transition=1.4;$('toast').textContent='WAVE '+level;if(level>1)audio.effect('wave');}
@@ -203,9 +203,92 @@ function draw(){const cw=canvas.width,ch=canvas.height;ctx.setTransform(1,0,0,1,
  ctx.shadowBlur=8;ctx.shadowColor='#b1ffef';ctx.fillStyle='#b1ffef';for(const b of shots)ctx.fillRect(b.x-2,b.y-8,4,14);ctx.shadowColor='#ffc083';ctx.fillStyle='#ffc083';for(const b of enemyShots){ctx.beginPath();ctx.ellipse(b.x,b.y,3,6,.3,0,Math.PI*2);ctx.fill();}ctx.shadowBlur=0;
  for(const p of particles){ctx.globalAlpha=Math.max(0,p.t/.55);ctx.fillStyle=p.color;ctx.fillRect(p.x-2,p.y-2,4,4);}ctx.globalAlpha=1;ship();}
 function frame(now){const dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);draw();audio.tick();requestAnimationFrame(frame);}
-for(const id of ['left','right','fire']){const b=$(id);b.addEventListener('pointerdown',e=>{e.preventDefault();if(mode!=='playing')return;audio.unlock();if(id!=='fire'&&!held[id].size)audio.effect('move');b.setPointerCapture(e.pointerId);held[id].add(e.pointerId);b.classList.add('pressed');});for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,e=>{held[id].delete(e.pointerId);if(!held[id].size)b.classList.remove('pressed');});}
+// Game UI must not enter the iOS text-selection / context-menu mode.
+const app=$('gameApp'),controls=$('gameControls'),hint=$('gameHint');
+const padIds=['left','right','fire'];
+function preventNative(e){if(e.cancelable!==false)e.preventDefault();}
+function clearGameSelection(){
+ const selection=document.getSelection?.();
+ if(selection&&selection.rangeCount&&!selection.isCollapsed)selection.removeAllRanges();
+}
+for(const ev of ['selectstart','contextmenu','dragstart'])app.addEventListener(ev,preventNative);
+document.addEventListener('selectionchange',()=>{if(mode==='playing')clearGameSelection();});
+
+// Prefer Touch Events for actual fingers in iOS Safari and WKWebView.
+// Pointer-only touch devices, mice and pens keep the Pointer Events path.
+// Separate IDs support simultaneous left/right and fire without duplication.
+const touchEvents='ontouchstart' in window;
+const touchKey=t=>'t:'+t.identifier,pointerKey=e=>'p:'+e.pointerId;
+const isTouchPointer=e=>touchEvents&&e.pointerType==='touch';
+function pressed(key){return drag===key||padIds.some(id=>held[id].has(key));}
+function pressPad(id,key){
+ if(mode!=='playing')return;
+ clearGameSelection();
+ const first=held[id].size===0;
+ held[id].add(key);$(id).classList.add('pressed');
+ audio.unlock();if(id!=='fire'&&first)audio.effect('move');
+}
+function releaseInput(key){
+ for(const id of padIds){
+  if(held[id].delete(key)&&!held[id].size)$(id).classList.remove('pressed');
+ }
+ if(drag===key)drag=null;
+}
+function capture(el,e){try{el.setPointerCapture?.(e.pointerId);}catch{/* document-level cleanup remains active */}}
 function point(e){const r=canvas.getBoundingClientRect(),s=Math.min(r.width/W,r.height/H);return Math.max(20,Math.min(W-20,(e.clientX-r.left-(r.width-W*s)/2)/s));}
-canvas.addEventListener('pointerdown',e=>{if(mode!=='playing')return;e.preventDefault();audio.unlock();drag=e.pointerId;audio.effect('move');canvas.setPointerCapture(e.pointerId);shipX=point(e);});canvas.addEventListener('pointermove',e=>{if(mode==='playing'&&e.pointerId===drag)shipX=point(e);});for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{if(e.pointerId===drag)drag=null;});
+function startDrag(key,e){
+ if(mode!=='playing'||drag!==null)return;
+ clearGameSelection();drag=key;shipX=point(e);
+ audio.unlock();audio.effect('move');
+}
+const nonPassive={passive:false};
+for(const id of padIds){
+ const b=$(id);
+ b.addEventListener('pointerdown',e=>{
+  if(isTouchPointer(e)||(e.pointerType==='mouse'&&e.button!==0))return;
+  preventNative(e);if(mode!=='playing')return;
+  pressPad(id,pointerKey(e));capture(b,e);
+ });
+ // iOS must receive preventDefault on the actual touchstart, not only pointerdown.
+ b.addEventListener('touchstart',e=>{
+  if(!touchEvents)return;
+  preventNative(e);
+  for(const t of Array.from(e.changedTouches))pressPad(id,touchKey(t));
+ },nonPassive);
+ b.addEventListener('lostpointercapture',e=>releaseInput(pointerKey(e)));
+}
+canvas.addEventListener('pointerdown',e=>{
+ if(isTouchPointer(e)||(e.pointerType==='mouse'&&e.button!==0))return;
+ preventNative(e);if(mode!=='playing')return;
+ startDrag(pointerKey(e),e);capture(canvas,e);
+});
+canvas.addEventListener('touchstart',e=>{
+ if(!touchEvents)return;
+ preventNative(e);
+ for(const t of Array.from(e.changedTouches))startDrag(touchKey(t),t);
+},nonPassive);
+canvas.addEventListener('lostpointercapture',e=>releaseInput(pointerKey(e)));
+
+// Gaps between buttons and the on-screen hint must not start a native gesture.
+for(const el of [controls,hint]){
+ for(const ev of ['touchstart','touchmove'])el.addEventListener(ev,preventNative,nonPassive);
+}
+// Release tracking at document level, including a finger lifted off its button.
+for(const ev of ['pointerup','pointercancel'])document.addEventListener(ev,e=>releaseInput(pointerKey(e)),true);
+document.addEventListener('pointermove',e=>{
+ if(mode==='playing'&&drag===pointerKey(e))shipX=point(e);
+},true);
+document.addEventListener('touchmove',e=>{
+ let active=false;
+ for(const t of Array.from(e.changedTouches)){
+  const key=touchKey(t);
+  if(pressed(key)){active=true;if(mode==='playing'&&drag===key)shipX=point(t);}
+ }
+ if(active)preventNative(e);
+},{capture:true,passive:false});
+for(const ev of ['touchend','touchcancel'])document.addEventListener(ev,e=>{
+ for(const t of Array.from(e.changedTouches))releaseInput(touchKey(t));
+},true);
 document.addEventListener('keydown',e=>{if(e.target.matches('select,input,textarea')||$('instructions').open)return;if(['ArrowLeft','ArrowRight','Space','KeyA','KeyD'].includes(e.code)&&mode==='playing'){e.preventDefault();audio.unlock();if(!e.repeat&&e.code!=='Space')audio.effect('move');keys.add(e.code);}if(e.code==='KeyP'&&!e.repeat){audio.unlock();pause();}});document.addEventListener('keyup',e=>keys.delete(e.code));
 window.addEventListener('blur',()=>{if(mode==='playing')pause();else audio.silence();resetInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(mode==='playing')pause();else audio.silence();}});window.addEventListener('pagehide',()=>{if(mode==='playing')pause();else audio.silence();save();resetInput();});
 $('start').onclick=()=>{audio.unlock();mode==='paused'?pause():start();};$('pause').onclick=()=>{audio.unlock();pause();};$('home').onclick=()=>{save();mode='title';audio.setPlaying(false,true);resetInput();enemies=[];shots=[];enemyShots=[];$('toast').textContent='';$('pause').textContent='一時停止';screen('みのむし、ぶらりん！','全5ウェーブにチャレンジしよう。','あそぶ');};

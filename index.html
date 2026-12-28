@@ -11,16 +11,20 @@
 [hidden]{display:none!important}@media(max-width:360px){.app{padding-left:10px;padding-right:10px}.hud{padding:7px 8px;gap:5px}.hud strong{font-size:16px}.hud .life{font-size:15px}.tool{padding:7px}h1{font-size:16px}}
 .planet{width:35px;height:66px;border-radius:45% 45% 46% 46%;background:repeating-linear-gradient(65deg,#b18a58 0 7px,#e0bd85 8px 12px,#74603b 13px 17px);box-shadow:0 0 32px #98c97833;margin-top:20px;transform:rotate(7deg)}.planet:after{width:1px;height:35px;left:17px;top:-34px;border:0;border-radius:0;background:#e7ead3;transform:none}
 .tools{flex-shrink:0}.brand{min-width:0}.brand small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#sound{min-width:66px;white-space:nowrap;font-weight:700}#sound[aria-pressed="true"]{color:#a7ffce;border-color:#71b696}#sound[aria-pressed="false"]{color:#b6c3ca;border-color:#344361}#sound:disabled{opacity:.65}@media(max-width:390px){.tools{gap:4px}.tool{padding:7px;font-size:13px}#sound{min-width:58px}h1{font-size:16px}}@media(max-height:650px){.brand small{display:none}}
+/* Prevent iOS text selection / the system copy menu during gameplay.
+   Keep normal tapping and native difficulty selection available. */
+.app,.app *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.controls,.controls *,.hint{touch-action:none}
 </style>
 </head>
 <body>
-<main class="app">
+<main class="app" id="gameApp">
 <header><div class="brand"><small>MINOVADER · ぶらりん大作戦</small><h1>ミノベーダー</h1></div><div class="tools"><button class="tool" id="sound" aria-label="ゲームの音" aria-pressed="true" title="効果音とBGMの切替">音 ON</button><button class="tool" id="help" aria-label="遊び方">？</button><button class="tool" id="pause">一時停止</button></div></header>
 <section class="hud" aria-label="ゲームの記録"><div><label>SCORE</label><strong id="score">00000</strong></div><div><label>BEST</label><strong id="best">00000</strong></div><div><label>WAVE</label><strong id="wave">01 / 05</strong></div><div><label>LIFE</label><strong class="life" id="lives" aria-label="残り5機">♥♥♥♥♥</strong></div></section>
 <section class="stage"><canvas id="game" aria-label="ゲーム画面。下のボタンで移動と発射ができます。"></canvas><div class="toast" id="toast" aria-live="polite"></div><div class="overlay" id="overlay"><div class="card"><div class="planet" aria-hidden="true"></div><h2 id="title">みのむし、ぶらりん！</h2><p id="message">糸にぶら下がる、みのむしたち。<br>ゆらゆら降りてくるよ！</p><div id="options" class="difficulty"><label for="difficulty">むずかしさ</label><select id="difficulty"><option value="easy">やさしい</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select></div><button class="primary" id="start">あそぶ</button><button class="secondary" id="home" hidden>タイトルへ</button></div></div></section>
-<p class="hint">左右ボタンで移動 ／ はっしゃは長押しで連射</p>
-<nav class="controls" aria-label="タッチ操作"><button class="pad" id="left" aria-label="左へ移動">◀</button><button class="pad" id="right" aria-label="右へ移動">▶</button><button class="pad fire" id="fire">はっしゃ</button></nav>
+<p class="hint" id="gameHint">左右ボタンで移動 ／ はっしゃは長押しで連射</p>
+<nav class="controls" id="gameControls" aria-label="タッチ操作"><button class="pad" id="left" aria-label="左へ移動">◀</button><button class="pad" id="right" aria-label="右へ移動">▶</button><button class="pad fire" id="fire">はっしゃ</button></nav>
 </main>
 <dialog id="instructions"><h2>あそびかた</h2><p>◀ ▶ を押して左右に移動。<br>「はっしゃ」は押し続けると連射！<br>画面を指でなぞっても移動できます。</p><p>全5ウェーブをクリアすると大成功。<br>落ちてくる弾をよけて、みのむしをねらおう。<br>みのむしが下のラインに着くとゲーム終了です。</p><p>パソコン：左右キーで移動、スペースで発射、Pで一時停止。<br>記録はこの端末・ブラウザ内に保存します。<br>「音 ON／OFF」で効果音とBGMを切り替えられます。</p><button class="primary" id="closeHelp">とじる</button></dialog>
-<script src="./game.js?v=3"></script>
+<script src="./game.js?v=4"></script>
 </body></html>
